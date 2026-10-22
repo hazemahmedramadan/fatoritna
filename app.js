@@ -202,7 +202,8 @@
     try{
       const dataUrl=await readFileAsDataUrl(file),image=dataUrl.split(',')[1];
       const response=await fetch('/api/extract',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image,mime_type:file.type||'image/jpeg'})});
-      const result=await response.json();
+      const responseText=await response.text();let result;
+      try{result=JSON.parse(responseText);}catch{throw new Error(response.status===404?'خدمة تحليل Gemini غير موجودة على Vercel. تأكد أن الملف في api/extract.py ثم أعد النشر.':`الخادم رجع استجابة غير مفهومة (${response.status}).`);}
       if(!response.ok)throw new Error(result.error||'النموذج المحلي مش متاح.');
       const found=(result.items||[]).filter(row=>row.name&&Number(row.qty)>0&&Number(row.price)>=0);
       if(!found.length)throw new Error('النموذج لم يجد أصنافًا واضحة.');
