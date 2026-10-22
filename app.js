@@ -194,10 +194,10 @@
     }
     return {taxRate:explicitTaxRate??(taxAmount&&subtotal?taxAmount/subtotal*100:null),delivery:extra};
   }
-  function isLocalApp(){return location.protocol==='http:'&&['localhost','127.0.0.1'].includes(location.hostname);}
+  function isLocalApp(){return location.protocol==='http:'||location.protocol==='https:';}
   function readFileAsDataUrl(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('تعذر تجهيز صورة الفاتورة.'));reader.readAsDataURL(file);});}
   async function tryLocalVision(file,label){
-    if(!isLocalApp())throw new Error('افتح فاتورتنا من الخادم المحلي لتفعيل Gemini.');
+    if(!isLocalApp())throw new Error('افتح فاتورتنا من رابط الموقع المنشور لتفعيل Gemini.');
     label.textContent='بنحلل الفاتورة بالنموذج الذكي على جهازك…';
     try{
       const dataUrl=await readFileAsDataUrl(file),image=dataUrl.split(',')[1];
