@@ -17,8 +17,11 @@
   const sumItems = () => items.reduce((n,i) => n + Math.max(0,Number(i.qty)||0)*Math.max(0,Number(i.price)||0),0);
   const delivery = () => Math.max(0,Number($('deliveryInput').value)||0);
   const taxRate = () => Math.max(0,Math.min(100,Number($('taxInput').value)||0));
-  const tax = () => sumItems()*taxRate()/100;
-  const total = () => sumItems()+tax()+delivery();
+  const discountRate = () => Math.max(0,Math.min(100,Number($('discountInput').value)||0));
+  const discount = () => Math.min(sumItems(),$('discountType').value==='percent'?sumItems()*discountRate()/100:Math.max(0,Number($('discountInput').value)||0));
+  const taxableSubtotal = () => Math.max(0,sumItems()-discount());
+  const tax = () => taxableSubtotal()*taxRate()/100;
+  const total = () => taxableSubtotal()+tax()+delivery();
   const countLabel = n => n===0?'لسه مفيش حد':`${n.toLocaleString('ar-EG')} ${n===2?'شخصين':n===1?'شخص':'أشخاص'}`;
   const orderedQty = (item, personId) => Math.max(0, Number(item.orders?.[personId]) || 0);
   const itemOrderedQty = item => people.reduce((sum,p)=>sum+orderedQty(item,p.id),0);
@@ -27,6 +30,21 @@
     if(!recipients.length)return;
     const base=Math.floor(cents/recipients.length),remainder=cents-base*recipients.length;
     recipients.forEach((p,index)=>result.set(p.id,(result.get(p.id)||0)+base+(index<remainder?1:0)));
+  }
+  function syncDiscountControl(){
+    const percent=$('discountType').value==='percent',input=$('discountInput');
+    $('discountSuffix').textContent=percent?'٪':'ج.م';
+    input.setAttribute('aria-label',percent?'نسبة الخصم':'قيمة الخصم بالجنيه');
+    input.step=percent?'0.1':'0.01';
+    if(percent)input.max='100';else input.removeAttribute('max');
+  }
+  function distributeWeightedCents(cents,recipients,weightOf,result){
+    const sign=Math.sign(cents),amount=Math.abs(Math.round(cents)),totalWeight=recipients.reduce((sum,p)=>sum+Math.max(0,weightOf(p)),0);
+    if(!amount||!totalWeight)return;
+    const shares=recipients.map((person,index)=>{const exact=amount*Math.max(0,weightOf(person))/totalWeight,base=Math.floor(exact);return {person,index,base,remainder:exact-base};});
+    let remainder=amount-shares.reduce((sum,share)=>sum+share.base,0);
+    shares.slice().sort((a,b)=>b.remainder-a.remainder||a.index-b.index).forEach(share=>{if(remainder>0){share.base++;remainder--;}});
+    shares.forEach(share=>result.set(share.person.id,(result.get(share.person.id)||0)+sign*share.base));
   }
 
   function showToast(message) {
@@ -42,14 +60,19 @@
       const share=Math.floor(cents/people.length), remainder=cents-share*people.length;
       people.forEach((p,i)=>addCents(p.id,share+(i<remainder?1:0)));
     } else {
-      let orderedSubtotal=0;
+      const grossByPerson=new Map(people.map(p=>[p.id,0]));let orderedSubtotalCents=0;
       items.forEach(i=>{
         const assigned=itemOrderedQty(i), unitCents=Math.round(Math.max(0,Number(i.price)||0)*100);
-        people.forEach(p=>{const qty=orderedQty(i,p.id);if(qty)addCents(p.id,unitCents*qty);});
-        orderedSubtotal+=Math.max(0,Number(i.price)||0)*assigned;
+        people.forEach(p=>{const qty=orderedQty(i,p.id);if(qty)grossByPerson.set(p.id,(grossByPerson.get(p.id)||0)+unitCents*qty);});
+        orderedSubtotalCents+=unitCents*assigned;
       });
-      // Tax and delivery are split only among people who ordered at least one item.
-      distributeCents(Math.round((orderedSubtotal*taxRate()/100+delivery())*100),activePeople(),result);
+      const recipients=activePeople(),invoiceSubtotalCents=Math.round(sumItems()*100),invoiceDiscountCents=Math.round(discount()*100);
+      const assignedDiscountCents=invoiceSubtotalCents?Math.min(orderedSubtotalCents,Math.round(invoiceDiscountCents*orderedSubtotalCents/invoiceSubtotalCents)):0;
+      distributeWeightedCents(assignedDiscountCents,recipients,p=>grossByPerson.get(p.id)||0,result);
+      people.forEach(p=>{const gross=grossByPerson.get(p.id)||0;if(gross)addCents(p.id,gross);});
+      // Tax is calculated after discount; tax and delivery go only to people who ordered.
+      const afterDiscountCents=Math.max(0,orderedSubtotalCents-assignedDiscountCents);
+      distributeCents(Math.round(afterDiscountCents*taxRate()/100)+Math.round(delivery()*100),recipients,result);
     }
     return result;
   }
@@ -87,9 +110,9 @@
   function renderSummary() {
     const alloc=allocations();
     $('grandTotal').textContent=money(total()); $('summaryTotal').innerHTML=`${money(total()).replace(' ج.م','')} <small>ج.م</small>`;
-    $('totalBreakdown').textContent=`أصناف ${money(sumItems())} · ضريبة ${money(tax())} · خدمة ${money(delivery())}`;
+    const breakdown=[`أصناف ${money(sumItems())}`];if(discount()>0)breakdown.push(`خصم −${money(discount())}`);breakdown.push(`ضريبة ${money(tax())}`,`خدمة ${money(delivery())}`);$('totalBreakdown').textContent=breakdown.join(' · ');
     $('summaryItems').textContent=`${items.length.toLocaleString('ar-EG')} ${items.length===2?'صنفين':items.length===1?'صنف':'أصناف'}`;
-    $('summaryList').innerHTML=people.map((p,index)=>{const c=palette[index%palette.length];const amount=alloc.get(p.id)||0;const units=items.reduce((n,i)=>n+orderedQty(i,p.id),0);const detail=mode==='equal'?'نصيبك بالتساوي':units?`${units.toLocaleString('ar-EG')} قطعة + نصيبك من الرسوم`:'ماطلبتش حاجة — مفيش عليك رسوم';return `<div class="summary-person ${mode==='items'&&!units?'not-ordering':''}"><span class="avatar" style="background:${c[0]};color:${c[1]}">${safe(p.name.trim().slice(0,1)||'؟')}</span><div class="summary-person-info"><strong>${safe(p.name)}</strong><small>${detail}</small></div><span class="person-amount">${money(amount/100)}</span></div>`}).join('') || '<div class="empty-items">ضيف أصحابك عشان تظهر القسمة.</div>';
+    $('summaryList').innerHTML=people.map((p,index)=>{const c=palette[index%palette.length];const amount=alloc.get(p.id)||0;const units=items.reduce((n,i)=>n+orderedQty(i,p.id),0);const detail=mode==='equal'?'نصيبك بالتساوي':units?`${units.toLocaleString('ar-EG')} قطعة بعد الخصم والرسوم`:'ماطلبتش حاجة — مفيش عليك رسوم';return `<div class="summary-person ${mode==='items'&&!units?'not-ordering':''}"><span class="avatar" style="background:${c[0]};color:${c[1]}">${safe(p.name.trim().slice(0,1)||'؟')}</span><div class="summary-person-info"><strong>${safe(p.name)}</strong><small>${detail}</small></div><span class="person-amount">${money(amount/100)}</span></div>`}).join('') || '<div class="empty-items">ضيف أصحابك عشان تظهر القسمة.</div>';
     const pending=mode==='items'&&items.some(i=>itemOrderedQty(i)<Math.max(0,Math.floor(Number(i.qty)||0)));
     $('summaryStatus')?.classList.toggle('hidden',!pending);
     if($('summaryStatus')&&pending)$('summaryStatus').textContent='لسه في قطع ما اتوزعتش. كمّل التوزيع عشان يكتمل الحساب.';
@@ -151,7 +174,7 @@
   }
   function reset() {
     people=[];items=[];nextPersonId=1;nextId=1;
-    $('deliveryInput').value='0';$('taxInput').value='0';setMode('equal');$('fileInput').value='';currentReceiptFile=null;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=null;
+    $('deliveryInput').value='0';$('taxInput').value='0';$('discountType').value='percent';$('discountInput').value='0';syncDiscountControl();setMode('equal');$('fileInput').value='';currentReceiptFile=null;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=null;
     $('receiptImage').removeAttribute('src');$('uploadPreview').classList.add('hidden');$('uploadEmpty').classList.remove('hidden');$('scanStatus').classList.add('hidden');$('ocrTextDetails').classList.add('hidden');render();showToast('بدأنا فاتورة جديدة.');
   }
   function parseReceipt(text) {
@@ -215,21 +238,26 @@
     return Math.max(0,Number(value)||0);
   }
   function extractReceiptCharges(text,subtotal){
-    let explicitTaxRate=null,taxAmount=null,extra=0;
+    let explicitTaxRate=null,taxAmount=null,extra=0,discountRate=null,discountAmount=0;
     const lines=western(text).replace(/[٬،]/g,',').replace(/٫/g,'.').split(/\r?\n/);
     for(const raw of lines){
       const line=raw.replace(/\s+/g,' ').trim();if(!line)continue;
       const rateMatch=line.match(/(\d{1,2}(?:[.,]\d+)?)\s*%/);
+      const amountMatch=line.match(/(?:^|\s)(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,6}(?:[.,]\d{1,2})?)\s*(?:ج\.?م|egp|le)?\s*$/i);
+      if(/discount|خصم/i.test(line)){
+        if(rateMatch)discountRate=receiptNumber(rateMatch[1]);
+        else if(amountMatch)discountAmount+=receiptNumber(amountMatch[1]);
+        continue;
+      }
       if(/vat|tax|ضريبة|ضريبه/i.test(line)){
         if(rateMatch){explicitTaxRate=receiptNumber(rateMatch[1]);continue;}
-        const amountMatch=line.match(/(?:^|\s)(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,6}(?:[.,]\d{1,2})?)\s*(?:ج\.?م|egp|le)?\s*$/i);
         if(amountMatch)taxAmount=receiptNumber(amountMatch[1]);
       } else if(/delivery|shipping|service|توصيل|خدمة|خدمه/i.test(line)&&!/subtotal|total|الإجمالي|اجمالي|المجموع/i.test(line)){
-        const amountMatch=line.match(/(?:^|\s)(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,6}(?:[.,]\d{1,2})?)\s*(?:ج\.?م|egp|le)?\s*$/i);
         if(amountMatch){let amount=receiptNumber(amountMatch[1]);if(rateMatch)amount=subtotal*receiptNumber(rateMatch[1])/100;extra+=amount;}
       }
     }
-    return {taxRate:explicitTaxRate??(taxAmount&&subtotal?taxAmount/subtotal*100:null),delivery:extra};
+    const taxableSubtotal=Math.max(0,subtotal-(discountRate!==null?subtotal*discountRate/100:discountAmount));
+    return {taxRate:explicitTaxRate??(taxAmount&&taxableSubtotal?taxAmount/taxableSubtotal*100:null),delivery:extra,discountRate,discountAmount};
   }
   function isLocalApp(){return location.protocol==='http:'||location.protocol==='https:';}
   function readFileAsDataUrl(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('تعذر تجهيز صورة الفاتورة.'));reader.readAsDataURL(file);});}
@@ -246,8 +274,11 @@
       if(!found.length)throw new Error('النموذج لم يجد أصنافًا واضحة.');
       items=found.map(row=>({id:nextId++,name:String(row.name),qty:Number(row.qty),price:Number(row.price),orders:{}}));
       const subtotal=items.reduce((sum,item)=>sum+item.qty*item.price,0);
+      if(Number.isFinite(Number(result.discount_rate))&&result.discount_rate!==null){$('discountType').value='percent';$('discountInput').value=Number(result.discount_rate).toFixed(2);syncDiscountControl();}
+      else if(Number.isFinite(Number(result.discount_amount))&&Number(result.discount_amount)>0){$('discountType').value='amount';$('discountInput').value=Number(result.discount_amount).toFixed(2);syncDiscountControl();}
+      const taxBase=taxableSubtotal();
       if(Number.isFinite(Number(result.tax_rate))&&result.tax_rate!==null)$('taxInput').value=Number(result.tax_rate).toFixed(2);
-      else if(Number.isFinite(Number(result.tax_amount))&&Number(result.tax_amount)>0&&subtotal>0)$('taxInput').value=(Number(result.tax_amount)/subtotal*100).toFixed(2);
+      else if(Number.isFinite(Number(result.tax_amount))&&Number(result.tax_amount)>0&&taxBase>0)$('taxInput').value=(Number(result.tax_amount)/taxBase*100).toFixed(2);
       else $('taxInput').value='0';
       if(Number.isFinite(Number(result.delivery)))$('deliveryInput').value=Number(result.delivery).toFixed(2);
       const notes=[`النموذج: ${result.model||'محلي'}`,`الإجمالي المطبوع: ${result.printed_total==null?'غير واضح':money(result.printed_total)}`,...(result.warnings||[])];
@@ -306,7 +337,7 @@
       }
       $('ocrText').textContent=recognized.trim()||'مفيش نص واضح في الصورة.';
       await worker.terminate();worker=null;
-      if(found.length){items=found.map(x=>({...x,id:nextId++,orders:{}}));const charges=extractReceiptCharges(recognized,found.reduce((n,i)=>n+i.price*i.qty,0));if(charges.taxRate!==null)$('taxInput').value=charges.taxRate.toFixed(2);if(charges.delivery>0)$('deliveryInput').value=charges.delivery.toFixed(2);render();$('ocrTextDetails').classList.remove('hidden');label.textContent=`لقينا ${found.length.toLocaleString('ar-EG')} أصناف. راجع الأسماء والأسعار والضريبة قبل ما تكمل.`;showToast(`اتقرأت ${found.length} أصناف — راجعها بسرعة.`);}
+      if(found.length){items=found.map(x=>({...x,id:nextId++,orders:{}}));const charges=extractReceiptCharges(recognized,found.reduce((n,i)=>n+i.price*i.qty,0));if(charges.discountRate!==null){$('discountType').value='percent';$('discountInput').value=charges.discountRate.toFixed(2);syncDiscountControl();}else if(charges.discountAmount>0){$('discountType').value='amount';$('discountInput').value=charges.discountAmount.toFixed(2);syncDiscountControl();}if(charges.taxRate!==null)$('taxInput').value=charges.taxRate.toFixed(2);if(charges.delivery>0)$('deliveryInput').value=charges.delivery.toFixed(2);render();$('ocrTextDetails').classList.remove('hidden');label.textContent=`لقينا ${found.length.toLocaleString('ar-EG')} أصناف. راجع الأسماء والأسعار والخصم والضريبة قبل ما تكمل.`;showToast(`اتقرأت ${found.length} أصناف — راجعها بسرعة.`);}
       else{label.textContent='ماقدرتش ألقط أصناف وأسعار مؤكدة. جرّب صورة أوضح أو راجع النص اللي اتقري وضيف البنود يدويًا.';$('ocrTextDetails').classList.remove('hidden');showToast('النص موجود للمراجعة، بس مفيش أسعار واضحة.');}
       finishOcrStatus();
     }catch(e){
@@ -368,7 +399,7 @@
   $('assignmentsList').addEventListener('click',e=>{const button=e.target.closest('button[data-adjust]');if(!button)return;const item=items.find(i=>i.id===Number(button.dataset.item));if(!item)return;item.orders ||= {};const personId=Number(button.dataset.person),current=orderedQty(item,personId),delta=Number(button.dataset.adjust);item.orders[personId]=Math.max(0,Math.min(current+delta,Math.floor(item.qty),current+Math.max(0,Math.floor(item.qty)-itemOrderedQty(item))));render();});
   $('assignmentsList').addEventListener('change',e=>{if(!e.target.matches('input[data-qty-item]'))return;const item=items.find(i=>i.id===Number(e.target.dataset.qtyItem));if(!item)return;item.orders ||= {};const personId=Number(e.target.dataset.person),current=orderedQty(item,personId),otherTotal=itemOrderedQty(item)-current,requested=Math.max(0,Math.floor(Number(e.target.value)||0)),allowed=Math.max(0,Math.floor(item.qty)-otherTotal);item.orders[personId]=Math.min(requested,allowed);if(requested>allowed)showToast(`المتاح من الصنف ده ${allowed.toLocaleString('ar-EG')} قطعة.`);render();});
   $('equalMode').addEventListener('click',()=>setMode('equal'));$('itemsMode').addEventListener('click',()=>setMode('items'));$('tipSwitch').addEventListener('click',()=>{setMode('items');$('splitHeading').scrollIntoView({behavior:'smooth',block:'center'});});
-  $('deliveryInput').addEventListener('input',renderSummary);$('taxInput').addEventListener('input',renderSummary);
+  $('deliveryInput').addEventListener('input',renderSummary);$('taxInput').addEventListener('input',renderSummary);$('discountInput').addEventListener('input',renderSummary);$('discountInput').addEventListener('change',()=>{if($('discountType').value==='percent'&&discountRate()>100)$('discountInput').value='100';renderSummary();});$('discountType').addEventListener('change',()=>{syncDiscountControl();renderSummary();});syncDiscountControl();
   $('fileInput').addEventListener('change',e=>acceptFile(e.target.files[0]));$('chooseBtn').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('cameraBtn').addEventListener('click',e=>{e.stopPropagation();openCamera()});$('changeImage').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('uploadZone').addEventListener('click',e=>{if(e.target.closest('button'))return;openPicker(false)});$('uploadZone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPicker(false);}});
   $('capturePhotoBtn').addEventListener('click',captureCameraPhoto);$('cameraModal').addEventListener('click',e=>{if(e.target.closest('[data-close-camera]'))closeCamera();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('cameraModal').classList.contains('hidden'))closeCamera();});window.addEventListener('pagehide',()=>closeCamera(false));
   $('retryScanBtn').addEventListener('click',()=>{if(currentReceiptFile)runOcr(currentReceiptFile);});$('changeScanBtn').addEventListener('click',()=>openPicker(false));

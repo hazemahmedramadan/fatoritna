@@ -37,11 +37,13 @@ SCHEMA = {
         },
         "tax_rate": {"type": ["number", "null"]},
         "tax_amount": {"type": ["number", "null"]},
+        "discount_rate": {"type": ["number", "null"]},
+        "discount_amount": {"type": ["number", "null"]},
         "delivery_amount": {"type": ["number", "null"]},
         "service_amount": {"type": ["number", "null"]},
         "printed_total": {"type": ["number", "null"]},
     },
-    "required": ["items", "tax_rate", "tax_amount", "delivery_amount", "service_amount", "printed_total"],
+    "required": ["items", "tax_rate", "tax_amount", "discount_rate", "discount_amount", "delivery_amount", "service_amount", "printed_total"],
 }
 GEMINI_SCHEMA = {
     "type": "OBJECT",
@@ -54,17 +56,19 @@ GEMINI_SCHEMA = {
         }, "required": ["name", "quantity", "unit_price", "line_total"]}},
         "tax_rate": {"type": "NUMBER", "nullable": True},
         "tax_amount": {"type": "NUMBER", "nullable": True},
+        "discount_rate": {"type": "NUMBER", "nullable": True},
+        "discount_amount": {"type": "NUMBER", "nullable": True},
         "delivery_amount": {"type": "NUMBER", "nullable": True},
         "service_amount": {"type": "NUMBER", "nullable": True},
         "printed_total": {"type": "NUMBER", "nullable": True},
     },
-    "required": ["items", "tax_rate", "tax_amount", "delivery_amount", "service_amount", "printed_total"],
+    "required": ["items", "tax_rate", "tax_amount", "discount_rate", "discount_amount", "delivery_amount", "service_amount", "printed_total"],
 }
 
 PROMPT = """اقرأ صورة فاتورة المطعم بصريًا وأخرج البيانات كـ JSON مطابق للمخطط.
 اقرأ الجدول من عناوين الأعمدة نفسها؛ ميّز بدقة بين اسم الصنف، الكمية، سعر القطعة، وإجمالي السطر. لا تعتبر الإجمالي النهائي أو الصافي صنفًا. قد يكون ترتيب الأعمدة من اليمين لليسار. الأرقام قد تكون عربية أو إنجليزية.
 لكل صنف أعد الاسم كما يظهر، والكمية الصحيحة، وسعر القطعة، وإجمالي السطر. إذا كان أحد الحقول غير واضح فأعد null ولا تخمّن. اجمع الأصناف المتكررة فقط إذا كان الاسم والسعر واضحين.
-اقرأ نسبة الضريبة ومبلغها إن ظهرا، ومبلغ التوصيل والخدمة كلٌّ على حدة. أعد الإجمالي المطبوع للفاتورة إن أمكن. لا تخلط الإجمالي المطبوع بإجمالي سطر صنف.
+اقرأ نسبة الضريبة ومبلغها إن ظهرا، والخصم إن وجد: أعد نسبة الخصم في discount_rate أو مبلغ الخصم في discount_amount، واستخدم null للحقل غير الموجود. اقرأ مبلغ التوصيل والخدمة كلٌّ على حدة. أعد الإجمالي المطبوع للفاتورة إن أمكن. لا تخلط الإجمالي المطبوع بإجمالي سطر صنف.
 العملة جنيه مصري إن كان الرمز ظاهرًا، وإلا لا تستنتج عملة. أعد JSON فقط."""
 
 
@@ -105,6 +109,8 @@ def normalize_receipt(data, model_name=GEMINI_MODEL):
 
     tax_rate = number_or_none(data.get("tax_rate"))
     tax_amount = number_or_none(data.get("tax_amount"))
+    discount_rate = number_or_none(data.get("discount_rate"))
+    discount_amount = number_or_none(data.get("discount_amount"))
     delivery = number_or_none(data.get("delivery_amount")) or 0
     service = number_or_none(data.get("service_amount")) or 0
     printed_total = number_or_none(data.get("printed_total"))
@@ -112,12 +118,21 @@ def normalize_receipt(data, model_name=GEMINI_MODEL):
     if tax_rate is not None and tax_rate > 100:
         warnings.append("نسبة الضريبة المستخرجة أكبر من 100٪؛ لم نعتمدها.")
         tax_rate = None
+    if discount_rate is not None and discount_rate > 100:
+        warnings.append("نسبة الخصم المستخرجة أكبر من 100٪؛ لم نعتمدها.")
+        discount_rate = None
+    effective_discount = item_total * discount_rate / 100 if discount_rate is not None else (discount_amount or 0)
+    if effective_discount > item_total:
+        warnings.append("الخصم المستخرج أكبر من قيمة الأصناف؛ تم احتسابه بحد أقصى قيمة الأصناف.")
+        effective_discount = item_total
     if printed_total is not None:
-        effective_tax = tax_amount if tax_amount is not None else (item_total * tax_rate / 100 if tax_rate is not None else 0)
-        calculated = round(item_total + effective_tax + delivery + service, 2)
+        taxable_total = max(0, item_total - effective_discount)
+        effective_tax = tax_amount if tax_amount is not None else (taxable_total * tax_rate / 100 if tax_rate is not None else 0)
+        calculated = round(taxable_total + effective_tax + delivery + service, 2)
         if abs(calculated - printed_total) > max(1.0, printed_total * 0.01):
             warnings.append(f"مجموع الأصناف والرسوم ({calculated:.2f}) مختلف عن الإجمالي المطبوع ({printed_total:.2f}). راجع الأصناف والضريبة والرسوم.")
     return {"items": items, "tax_rate": tax_rate, "tax_amount": tax_amount,
+            "discount_rate": discount_rate, "discount_amount": discount_amount,
             "delivery": round(delivery + service, 2), "printed_total": printed_total,
             "warnings": warnings, "model": model_name}
 

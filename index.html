@@ -48,6 +48,7 @@
           <div class="charges">
           <div class="charge-row"><div class="charge-label"><span class="charge-bullet delivery">↗</span><div><strong>التوصيل والخدمة</strong><small>توصيل، خدمة، أو أي رسوم إضافية</small></div></div><label class="money-input"><input type="number" min="0" step="0.01" id="deliveryInput" value="0" aria-label="رسوم التوصيل والخدمة"/><span>ج.م</span></label></div>
             <div class="charge-row"><div class="charge-label"><span class="charge-bullet tax">٪</span><div><strong>الضريبة</strong><small>بتتحسب على قيمة الأصناف</small></div></div><label class="money-input percent-input"><input type="number" min="0" max="100" step="0.1" id="taxInput" value="0" aria-label="نسبة الضريبة"/><span>٪</span></label></div>
+            <div class="charge-row discount-row"><div class="charge-label"><span class="charge-bullet discount">−</span><div><strong>الخصم</strong><small>يُخصم من الأصناف قبل حساب الضريبة</small></div></div><div class="discount-controls"><select id="discountType" class="discount-type" aria-label="طريقة حساب الخصم"><option value="percent">نسبة</option><option value="amount">مبلغ</option></select><label class="money-input percent-input"><input type="number" min="0" max="100" step="0.1" id="discountInput" value="0" aria-label="نسبة الخصم"/><span id="discountSuffix">٪</span></label></div></div>
           </div>
           <div class="total-strip"><div><span>إجمالي الفاتورة</span><small id="totalBreakdown">شامل الضريبة والتوصيل</small></div><strong id="grandTotal">٠ ج.م</strong></div>
         </section>
