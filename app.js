@@ -7,7 +7,7 @@
   let nextId = 1, nextPersonId = 1;
   let people = [];
   let items = [];
-  let mode = 'equal', imageUrl = null, toastTimer;
+  let mode = 'equal', imageUrl = null, toastTimer, currentReceiptFile = null;
   const savedTheme=localStorage.getItem('fawartna-theme');
   if(savedTheme==='dark')document.documentElement.dataset.theme='dark';
 
@@ -114,7 +114,7 @@
   function openPicker(camera=false){const input=$('fileInput');input.value='';if(camera)input.setAttribute('capture','environment');else input.removeAttribute('capture');input.click();}
   function reset() {
     people=[];items=[];nextPersonId=1;nextId=1;
-    $('deliveryInput').value='0';$('taxInput').value='0';setMode('equal');$('fileInput').value='';if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=null;
+    $('deliveryInput').value='0';$('taxInput').value='0';setMode('equal');$('fileInput').value='';currentReceiptFile=null;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=null;
     $('receiptImage').removeAttribute('src');$('uploadPreview').classList.add('hidden');$('uploadEmpty').classList.remove('hidden');$('scanStatus').classList.add('hidden');$('ocrTextDetails').classList.add('hidden');render();showToast('بدأنا فاتورة جديدة.');
   }
   function parseReceipt(text) {
@@ -224,6 +224,7 @@
   }
   async function runOcr(file) {
     const status=$('scanStatus'),label=$('scanText');status.classList.remove('hidden','done','error');$('scanStatus').querySelector('.spinner').classList.remove('hidden');label.textContent='بنجهّز قارئ الفواتير…';
+    $('retryScanBtn').classList.add('hidden');$('changeScanBtn').classList.add('hidden');
     $('ocrTextDetails').classList.add('hidden');$('ocrText').textContent='';
     let worker=null,recognizedText='';
     try{
@@ -279,7 +280,7 @@
       finishOcrStatus(true);
     }
   }
-  function finishOcrStatus(isError=false){$('scanStatus').classList.add('done');if(isError)$('scanStatus').classList.add('error');$('scanStatus').querySelector('.spinner').classList.add('hidden');}
+  function finishOcrStatus(isError=false){$('scanStatus').classList.add('done');$('scanStatus').classList.toggle('error',isError);$('scanStatus').querySelector('.spinner').classList.add('hidden');$('retryScanBtn').classList.toggle('hidden',!isError||!currentReceiptFile);$('changeScanBtn').classList.toggle('hidden',!isError);}
   function scoreReceiptRead(rows,text){
     if(!rows.length)return 0;
     const distinct=new Set(rows.map(i=>i.name.toLowerCase().replace(/\s+/g,' ').trim())).size;
@@ -319,7 +320,7 @@
     binary.getContext('2d').putImageData(thresholdPixels,0,0);
     return {original,gray:canvas,binary};
   }
-  function acceptFile(file){if(!file)return;if(!file.type.startsWith('image/'))return showToast('اختار صورة بصيغة JPG أو PNG.');if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=URL.createObjectURL(file);$('receiptImage').src=imageUrl;$('fileName').textContent=file.name||'صورة الفاتورة';$('uploadEmpty').classList.add('hidden');$('uploadPreview').classList.remove('hidden');runOcr(file);}
+  function acceptFile(file){if(!file)return;if(!file.type.startsWith('image/'))return showToast('اختار صورة بصيغة JPG أو PNG.');currentReceiptFile=file;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=URL.createObjectURL(file);$('receiptImage').src=imageUrl;$('fileName').textContent=file.name||'صورة الفاتورة';$('uploadEmpty').classList.add('hidden');$('uploadPreview').classList.remove('hidden');runOcr(file);}
 
   $('addItemBtn').addEventListener('click',()=>addItem());
   $('addPersonBtn').addEventListener('click',addPerson);
@@ -332,6 +333,7 @@
   $('equalMode').addEventListener('click',()=>setMode('equal'));$('itemsMode').addEventListener('click',()=>setMode('items'));$('tipSwitch').addEventListener('click',()=>{setMode('items');$('splitHeading').scrollIntoView({behavior:'smooth',block:'center'});});
   $('deliveryInput').addEventListener('input',renderSummary);$('taxInput').addEventListener('input',renderSummary);
   $('fileInput').addEventListener('change',e=>acceptFile(e.target.files[0]));$('chooseBtn').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('cameraBtn').addEventListener('click',e=>{e.stopPropagation();openPicker(true)});$('changeImage').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('uploadZone').addEventListener('click',e=>{if(e.target.closest('button'))return;openPicker(false)});$('uploadZone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPicker(false);}});
+  $('retryScanBtn').addEventListener('click',()=>{if(currentReceiptFile)runOcr(currentReceiptFile);});$('changeScanBtn').addEventListener('click',()=>openPicker(false));
   ['dragenter','dragover'].forEach(type=>$('uploadZone').addEventListener(type,e=>{e.preventDefault();$('uploadZone').classList.add('drag');}));['dragleave','drop'].forEach(type=>$('uploadZone').addEventListener(type,e=>{e.preventDefault();$('uploadZone').classList.remove('drag');}));$('uploadZone').addEventListener('drop',e=>acceptFile(e.dataTransfer.files[0]));
   $('resetBtn').addEventListener('click',reset);$('newBillBtn').addEventListener('click',reset);
   $('themeBtn').addEventListener('click',()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';localStorage.setItem('fawartna-theme',dark?'dark':'light');$('themeBtn').textContent=dark?'☀':'☾';$('themeBtn').title=dark?'تفعيل الوضع الفاتح':'تفعيل الوضع الداكن';$('themeBtn').setAttribute('aria-label',$('themeBtn').title);document.querySelector('meta[name="theme-color"]').content=dark?'#17201c':'#f6f8f5';});

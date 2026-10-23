@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parent
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("PORT", "8765"))
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 MAX_BODY = 26 * 1024 * 1024
 
@@ -130,8 +130,8 @@ def extract_receipt(image_b64: str, mime_type: str):
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA},
     }
     last_error = None
-    # Retry transient load on the primary model, then try the previous stable Flash model.
-    models = (GEMINI_MODEL, "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    # Start with the cost-efficient Flash-Lite model built for document extraction.
+    models = (GEMINI_MODEL, "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
     is_vercel = bool(os.environ.get("VERCEL"))
     for model_name in models:
         for attempt in range(1 if is_vercel else 2):

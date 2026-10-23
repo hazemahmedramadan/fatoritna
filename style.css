@@ -36,3 +36,5 @@
 :root[data-theme="dark"] .remove-person:hover{color:#ffaaa0;background:#49302e}
 :root[data-theme="dark"] .person-chip .avatar{box-shadow:0 0 0 2px rgba(255,255,255,.08)}
 @media(max-width:520px){:root[data-theme="dark"] .person-name{max-width:120px}}
+.scan-action{border:1px solid #b9d6c0;background:#edf7ef;color:#34734a;border-radius:8px;padding:6px 10px;font:700 12px 'Tajawal',sans-serif;cursor:pointer;white-space:nowrap}.scan-action:hover{background:#e2f1e5}.scan-action.secondary{background:transparent;border-color:#d8e2db;color:#67766d}.scan-status.error{flex-wrap:wrap}.scan-status.error #scanText{flex:1 1 100%}:root[data-theme="dark"] .scan-action{background:#2c4835;border-color:#52745b;color:#c9efd1}:root[data-theme="dark"] .scan-action.secondary{background:transparent;color:#d1ddd5;border-color:#536258}
+@media(max-width:520px){.scan-action{font-size:11px;padding:6px 8px}.scan-status.error{gap:7px}}
