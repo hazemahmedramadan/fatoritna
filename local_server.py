@@ -121,7 +121,7 @@ def normalize_receipt(data, model_name=GEMINI_MODEL):
     if discount_rate is not None and discount_rate > 100:
         warnings.append("نسبة الخصم المستخرجة أكبر من 100٪؛ لم نعتمدها.")
         discount_rate = None
-    effective_discount = item_total * discount_rate / 100 if discount_rate is not None else (discount_amount or 0)
+    effective_discount = item_total * discount_rate / 100 if discount_rate is not None and discount_rate > 0 else (discount_amount or 0)
     if effective_discount > item_total:
         warnings.append("الخصم المستخرج أكبر من قيمة الأصناف؛ تم احتسابه بحد أقصى قيمة الأصناف.")
         effective_discount = item_total
@@ -133,7 +133,7 @@ def normalize_receipt(data, model_name=GEMINI_MODEL):
             warnings.append(f"مجموع الأصناف والرسوم ({calculated:.2f}) مختلف عن الإجمالي المطبوع ({printed_total:.2f}). راجع الأصناف والضريبة والرسوم.")
     return {"items": items, "tax_rate": tax_rate, "tax_amount": tax_amount,
             "discount_rate": discount_rate, "discount_amount": discount_amount,
-            "delivery": round(delivery + service, 2), "printed_total": printed_total,
+            "delivery": round(delivery, 2), "service": round(service, 2), "printed_total": printed_total,
             "warnings": warnings, "model": model_name}
 
 

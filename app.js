@@ -7,7 +7,7 @@
   let nextId = 1, nextPersonId = 1;
   let people = [];
   let items = [];
-  let mode = 'equal', imageUrl = null, toastTimer, currentReceiptFile = null, cameraStream = null, cameraRequestId = 0;
+  let mode = 'equal', imageUrl = null, toastTimer, currentReceiptFile = null, cameraStream = null, cameraRequestId = 0, automaticDiscountType = 'amount', automaticDiscountValue = 0;
   const savedTheme=localStorage.getItem('fawartna-theme');
   if(savedTheme==='dark')document.documentElement.dataset.theme='dark';
 
@@ -16,12 +16,14 @@
   const safe = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const sumItems = () => items.reduce((n,i) => n + Math.max(0,Number(i.qty)||0)*Math.max(0,Number(i.price)||0),0);
   const delivery = () => Math.max(0,Number($('deliveryInput').value)||0);
+  const service = () => Math.max(0,Number($('serviceInput').value)||0);
   const taxRate = () => Math.max(0,Math.min(100,Number($('taxInput').value)||0));
   const discountRate = () => Math.max(0,Math.min(100,Number($('discountInput').value)||0));
-  const discount = () => Math.min(sumItems(),$('discountType').value==='percent'?sumItems()*discountRate()/100:Math.max(0,Number($('discountInput').value)||0));
+  const effectiveDiscountType = () => $('discountType').value==='auto'?automaticDiscountType:$('discountType').value;
+  const discount = () => Math.min(sumItems(),effectiveDiscountType()==='percent'?sumItems()*discountRate()/100:Math.max(0,Number($('discountInput').value)||0));
   const taxableSubtotal = () => Math.max(0,sumItems()-discount());
   const tax = () => taxableSubtotal()*taxRate()/100;
-  const total = () => taxableSubtotal()+tax()+delivery();
+  const total = () => taxableSubtotal()+tax()+delivery()+service();
   const countLabel = n => n===0?'لسه مفيش حد':`${n.toLocaleString('ar-EG')} ${n===2?'شخصين':n===1?'شخص':'أشخاص'}`;
   const orderedQty = (item, personId) => Math.max(0, Number(item.orders?.[personId]) || 0);
   const itemOrderedQty = item => people.reduce((sum,p)=>sum+orderedQty(item,p.id),0);
@@ -32,11 +34,18 @@
     recipients.forEach((p,index)=>result.set(p.id,(result.get(p.id)||0)+base+(index<remainder?1:0)));
   }
   function syncDiscountControl(){
-    const percent=$('discountType').value==='percent',input=$('discountInput');
+    const percent=effectiveDiscountType()==='percent',input=$('discountInput');
     $('discountSuffix').textContent=percent?'٪':'ج.م';
-    input.setAttribute('aria-label',percent?'نسبة الخصم':'قيمة الخصم بالجنيه');
+    input.setAttribute('aria-label',`${percent?'نسبة الخصم':'قيمة الخصم بالجنيه'}${$('discountType').value==='auto'?'، تلقائي من الفاتورة':''}`);
     input.step=percent?'0.1':'0.01';
     if(percent)input.max='100';else input.removeAttribute('max');
+  }
+  function setAutomaticDiscount(rate,amount){
+    const parsedRate=Number(rate),parsedAmount=Number(amount);
+    if(rate!==null&&rate!==undefined&&Number.isFinite(parsedRate)&&parsedRate>0&&parsedRate<=100){automaticDiscountType='percent';automaticDiscountValue=parsedRate;}
+    else if(amount!==null&&amount!==undefined&&Number.isFinite(parsedAmount)&&parsedAmount>0){automaticDiscountType='amount';automaticDiscountValue=parsedAmount;}
+    else{automaticDiscountType='amount';automaticDiscountValue=0;}
+    $('discountType').value='auto';$('discountInput').value=automaticDiscountValue?automaticDiscountValue.toFixed(2):'0';syncDiscountControl();
   }
   function distributeWeightedCents(cents,recipients,weightOf,result){
     const sign=Math.sign(cents),amount=Math.abs(Math.round(cents)),totalWeight=recipients.reduce((sum,p)=>sum+Math.max(0,weightOf(p)),0);
@@ -72,7 +81,7 @@
       people.forEach(p=>{const gross=grossByPerson.get(p.id)||0;if(gross)addCents(p.id,gross);});
       // Tax is calculated after discount; tax and delivery go only to people who ordered.
       const afterDiscountCents=Math.max(0,orderedSubtotalCents-assignedDiscountCents);
-      distributeCents(Math.round(afterDiscountCents*taxRate()/100)+Math.round(delivery()*100),recipients,result);
+      distributeCents(Math.round(afterDiscountCents*taxRate()/100)+Math.round(delivery()*100)+Math.round(service()*100),recipients,result);
     }
     return result;
   }
@@ -110,7 +119,7 @@
   function renderSummary() {
     const alloc=allocations();
     $('grandTotal').textContent=money(total()); $('summaryTotal').innerHTML=`${money(total()).replace(' ج.م','')} <small>ج.م</small>`;
-    const breakdown=[`أصناف ${money(sumItems())}`];if(discount()>0)breakdown.push(`خصم −${money(discount())}`);breakdown.push(`ضريبة ${money(tax())}`,`خدمة ${money(delivery())}`);$('totalBreakdown').textContent=breakdown.join(' · ');
+    const breakdown=[`أصناف ${money(sumItems())}`];if(discount()>0)breakdown.push(`خصم −${money(discount())}`);breakdown.push(`ضريبة ${money(tax())}`,`توصيل ${money(delivery())}`,`خدمة ${money(service())}`);$('totalBreakdown').textContent=breakdown.join(' · ');
     $('summaryItems').textContent=`${items.length.toLocaleString('ar-EG')} ${items.length===2?'صنفين':items.length===1?'صنف':'أصناف'}`;
     $('summaryList').innerHTML=people.map((p,index)=>{const c=palette[index%palette.length];const amount=alloc.get(p.id)||0;const units=items.reduce((n,i)=>n+orderedQty(i,p.id),0);const detail=mode==='equal'?'نصيبك بالتساوي':units?`${units.toLocaleString('ar-EG')} قطعة بعد الخصم والرسوم`:'ماطلبتش حاجة — مفيش عليك رسوم';return `<div class="summary-person ${mode==='items'&&!units?'not-ordering':''}"><span class="avatar" style="background:${c[0]};color:${c[1]}">${safe(p.name.trim().slice(0,1)||'؟')}</span><div class="summary-person-info"><strong>${safe(p.name)}</strong><small>${detail}</small></div><span class="person-amount">${money(amount/100)}</span></div>`}).join('') || '<div class="empty-items">ضيف أصحابك عشان تظهر القسمة.</div>';
     const pending=mode==='items'&&items.some(i=>itemOrderedQty(i)<Math.max(0,Math.floor(Number(i.qty)||0)));
@@ -174,7 +183,7 @@
   }
   function reset() {
     people=[];items=[];nextPersonId=1;nextId=1;
-    $('deliveryInput').value='0';$('taxInput').value='0';$('discountType').value='percent';$('discountInput').value='0';syncDiscountControl();setMode('equal');$('fileInput').value='';currentReceiptFile=null;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=null;
+    $('deliveryInput').value='0';$('serviceInput').value='0';$('taxInput').value='0';setAutomaticDiscount(null,0);setMode('equal');$('fileInput').value='';currentReceiptFile=null;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=null;
     $('receiptImage').removeAttribute('src');$('uploadPreview').classList.add('hidden');$('uploadEmpty').classList.remove('hidden');$('scanStatus').classList.add('hidden');$('ocrTextDetails').classList.add('hidden');render();showToast('بدأنا فاتورة جديدة.');
   }
   function parseReceipt(text) {
@@ -238,11 +247,11 @@
     return Math.max(0,Number(value)||0);
   }
   function extractReceiptCharges(text,subtotal){
-    let explicitTaxRate=null,taxAmount=null,extra=0,discountRate=null,discountAmount=0;
+    let explicitTaxRate=null,taxAmount=null,deliveryAmount=0,serviceAmount=0,discountRate=null,discountAmount=0;
     const lines=western(text).replace(/[٬،]/g,',').replace(/٫/g,'.').split(/\r?\n/);
     for(const raw of lines){
       const line=raw.replace(/\s+/g,' ').trim();if(!line)continue;
-      const rateMatch=line.match(/(\d{1,2}(?:[.,]\d+)?)\s*%/);
+      const rateMatch=line.match(/(\d{1,3}(?:[.,]\d+)?)\s*[%٪]/);
       const amountMatch=line.match(/(?:^|\s)(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,6}(?:[.,]\d{1,2})?)\s*(?:ج\.?م|egp|le)?\s*$/i);
       if(/discount|خصم/i.test(line)){
         if(rateMatch)discountRate=receiptNumber(rateMatch[1]);
@@ -253,11 +262,11 @@
         if(rateMatch){explicitTaxRate=receiptNumber(rateMatch[1]);continue;}
         if(amountMatch)taxAmount=receiptNumber(amountMatch[1]);
       } else if(/delivery|shipping|service|توصيل|خدمة|خدمه/i.test(line)&&!/subtotal|total|الإجمالي|اجمالي|المجموع/i.test(line)){
-        if(amountMatch){let amount=receiptNumber(amountMatch[1]);if(rateMatch)amount=subtotal*receiptNumber(rateMatch[1])/100;extra+=amount;}
+        if(amountMatch){let amount=receiptNumber(amountMatch[1]);if(rateMatch)amount=subtotal*receiptNumber(rateMatch[1])/100;const mentionsDelivery=/delivery|shipping|توصيل/i.test(line),mentionsService=/service|خدمة|خدمه/i.test(line);if(mentionsService&&!mentionsDelivery)serviceAmount+=amount;else deliveryAmount+=amount;}
       }
     }
     const taxableSubtotal=Math.max(0,subtotal-(discountRate!==null?subtotal*discountRate/100:discountAmount));
-    return {taxRate:explicitTaxRate??(taxAmount&&taxableSubtotal?taxAmount/taxableSubtotal*100:null),delivery:extra,discountRate,discountAmount};
+    return {taxRate:explicitTaxRate??(taxAmount&&taxableSubtotal?taxAmount/taxableSubtotal*100:null),delivery:deliveryAmount,service:serviceAmount,discountRate,discountAmount};
   }
   function isLocalApp(){return location.protocol==='http:'||location.protocol==='https:';}
   function readFileAsDataUrl(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('تعذر تجهيز صورة الفاتورة.'));reader.readAsDataURL(file);});}
@@ -274,13 +283,13 @@
       if(!found.length)throw new Error('النموذج لم يجد أصنافًا واضحة.');
       items=found.map(row=>({id:nextId++,name:String(row.name),qty:Number(row.qty),price:Number(row.price),orders:{}}));
       const subtotal=items.reduce((sum,item)=>sum+item.qty*item.price,0);
-      if(Number.isFinite(Number(result.discount_rate))&&result.discount_rate!==null){$('discountType').value='percent';$('discountInput').value=Number(result.discount_rate).toFixed(2);syncDiscountControl();}
-      else if(Number.isFinite(Number(result.discount_amount))&&Number(result.discount_amount)>0){$('discountType').value='amount';$('discountInput').value=Number(result.discount_amount).toFixed(2);syncDiscountControl();}
+      setAutomaticDiscount(result.discount_rate,result.discount_amount);
       const taxBase=taxableSubtotal();
       if(Number.isFinite(Number(result.tax_rate))&&result.tax_rate!==null)$('taxInput').value=Number(result.tax_rate).toFixed(2);
       else if(Number.isFinite(Number(result.tax_amount))&&Number(result.tax_amount)>0&&taxBase>0)$('taxInput').value=(Number(result.tax_amount)/taxBase*100).toFixed(2);
       else $('taxInput').value='0';
       if(Number.isFinite(Number(result.delivery)))$('deliveryInput').value=Number(result.delivery).toFixed(2);
+      if(Number.isFinite(Number(result.service)))$('serviceInput').value=Number(result.service).toFixed(2);
       const notes=[`النموذج: ${result.model||'محلي'}`,`الإجمالي المطبوع: ${result.printed_total==null?'غير واضح':money(result.printed_total)}`,...(result.warnings||[])];
       $('ocrText').textContent=notes.join('\n');$('ocrTextDetails').classList.remove('hidden');render();
       label.textContent=`النموذج المحلي استخرج ${found.length.toLocaleString('ar-EG')} أصناف. راجع الكميات والأسعار والتنبيهات قبل التقسيم.`;
@@ -337,7 +346,7 @@
       }
       $('ocrText').textContent=recognized.trim()||'مفيش نص واضح في الصورة.';
       await worker.terminate();worker=null;
-      if(found.length){items=found.map(x=>({...x,id:nextId++,orders:{}}));const charges=extractReceiptCharges(recognized,found.reduce((n,i)=>n+i.price*i.qty,0));if(charges.discountRate!==null){$('discountType').value='percent';$('discountInput').value=charges.discountRate.toFixed(2);syncDiscountControl();}else if(charges.discountAmount>0){$('discountType').value='amount';$('discountInput').value=charges.discountAmount.toFixed(2);syncDiscountControl();}if(charges.taxRate!==null)$('taxInput').value=charges.taxRate.toFixed(2);if(charges.delivery>0)$('deliveryInput').value=charges.delivery.toFixed(2);render();$('ocrTextDetails').classList.remove('hidden');label.textContent=`لقينا ${found.length.toLocaleString('ar-EG')} أصناف. راجع الأسماء والأسعار والخصم والضريبة قبل ما تكمل.`;showToast(`اتقرأت ${found.length} أصناف — راجعها بسرعة.`);}
+      if(found.length){items=found.map(x=>({...x,id:nextId++,orders:{}}));const charges=extractReceiptCharges(recognized,found.reduce((n,i)=>n+i.price*i.qty,0));setAutomaticDiscount(charges.discountRate,charges.discountAmount);if(charges.taxRate!==null)$('taxInput').value=charges.taxRate.toFixed(2);if(charges.delivery>0)$('deliveryInput').value=charges.delivery.toFixed(2);if(charges.service>0)$('serviceInput').value=charges.service.toFixed(2);render();$('ocrTextDetails').classList.remove('hidden');label.textContent=`لقينا ${found.length.toLocaleString('ar-EG')} أصناف. راجع الأسماء والأسعار والخصم والضريبة قبل ما تكمل.`;showToast(`اتقرأت ${found.length} أصناف — راجعها بسرعة.`);}
       else{label.textContent='ماقدرتش ألقط أصناف وأسعار مؤكدة. جرّب صورة أوضح أو راجع النص اللي اتقري وضيف البنود يدويًا.';$('ocrTextDetails').classList.remove('hidden');showToast('النص موجود للمراجعة، بس مفيش أسعار واضحة.');}
       finishOcrStatus();
     }catch(e){
@@ -388,7 +397,7 @@
     binary.getContext('2d').putImageData(thresholdPixels,0,0);
     return {original,gray:canvas,binary};
   }
-  function acceptFile(file){if(!file)return;if(!file.type.startsWith('image/'))return showToast('اختار صورة بصيغة JPG أو PNG.');currentReceiptFile=file;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=URL.createObjectURL(file);$('receiptImage').src=imageUrl;$('fileName').textContent=file.name||'صورة الفاتورة';$('uploadEmpty').classList.add('hidden');$('uploadPreview').classList.remove('hidden');runOcr(file);}
+  function acceptFile(file){if(!file)return;if(!file.type.startsWith('image/'))return showToast('اختار صورة بصيغة JPG أو PNG.');$('deliveryInput').value='0';$('serviceInput').value='0';$('taxInput').value='0';setAutomaticDiscount(null,0);renderSummary();currentReceiptFile=file;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=URL.createObjectURL(file);$('receiptImage').src=imageUrl;$('fileName').textContent=file.name||'صورة الفاتورة';$('uploadEmpty').classList.add('hidden');$('uploadPreview').classList.remove('hidden');runOcr(file);}
 
   $('addItemBtn').addEventListener('click',()=>addItem());
   $('addPersonBtn').addEventListener('click',addPerson);
@@ -399,7 +408,8 @@
   $('assignmentsList').addEventListener('click',e=>{const button=e.target.closest('button[data-adjust]');if(!button)return;const item=items.find(i=>i.id===Number(button.dataset.item));if(!item)return;item.orders ||= {};const personId=Number(button.dataset.person),current=orderedQty(item,personId),delta=Number(button.dataset.adjust);item.orders[personId]=Math.max(0,Math.min(current+delta,Math.floor(item.qty),current+Math.max(0,Math.floor(item.qty)-itemOrderedQty(item))));render();});
   $('assignmentsList').addEventListener('change',e=>{if(!e.target.matches('input[data-qty-item]'))return;const item=items.find(i=>i.id===Number(e.target.dataset.qtyItem));if(!item)return;item.orders ||= {};const personId=Number(e.target.dataset.person),current=orderedQty(item,personId),otherTotal=itemOrderedQty(item)-current,requested=Math.max(0,Math.floor(Number(e.target.value)||0)),allowed=Math.max(0,Math.floor(item.qty)-otherTotal);item.orders[personId]=Math.min(requested,allowed);if(requested>allowed)showToast(`المتاح من الصنف ده ${allowed.toLocaleString('ar-EG')} قطعة.`);render();});
   $('equalMode').addEventListener('click',()=>setMode('equal'));$('itemsMode').addEventListener('click',()=>setMode('items'));$('tipSwitch').addEventListener('click',()=>{setMode('items');$('splitHeading').scrollIntoView({behavior:'smooth',block:'center'});});
-  $('deliveryInput').addEventListener('input',renderSummary);$('taxInput').addEventListener('input',renderSummary);$('discountInput').addEventListener('input',renderSummary);$('discountInput').addEventListener('change',()=>{if($('discountType').value==='percent'&&discountRate()>100)$('discountInput').value='100';renderSummary();});$('discountType').addEventListener('change',()=>{syncDiscountControl();renderSummary();});syncDiscountControl();
+  $('deliveryInput').addEventListener('input',renderSummary);$('serviceInput').addEventListener('input',renderSummary);$('taxInput').addEventListener('input',renderSummary);$('discountInput').addEventListener('input',()=>{if($('discountType').value==='auto'&&$('discountInput').value!=='')$('discountType').value=automaticDiscountType;syncDiscountControl();renderSummary();});$('discountInput').addEventListener('change',()=>{if(effectiveDiscountType()==='percent'&&discountRate()>100)$('discountInput').value='100';renderSummary();});$('discountType').addEventListener('change',()=>{if($('discountType').value==='auto')$('discountInput').value=automaticDiscountValue?automaticDiscountValue.toFixed(2):'0';syncDiscountControl();renderSummary();});syncDiscountControl();
+  document.addEventListener('focusin',event=>{const input=event.target;if(!input.matches('input[type="number"]'))return;if(input.value!==''&&Number(input.value)===0){input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}else if(input.value!==''&&typeof input.select==='function')input.select();});
   $('fileInput').addEventListener('change',e=>acceptFile(e.target.files[0]));$('chooseBtn').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('cameraBtn').addEventListener('click',e=>{e.stopPropagation();openCamera()});$('changeImage').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('uploadZone').addEventListener('click',e=>{if(e.target.closest('button'))return;openPicker(false)});$('uploadZone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPicker(false);}});
   $('capturePhotoBtn').addEventListener('click',captureCameraPhoto);$('cameraModal').addEventListener('click',e=>{if(e.target.closest('[data-close-camera]'))closeCamera();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('cameraModal').classList.contains('hidden'))closeCamera();});window.addEventListener('pagehide',()=>closeCamera(false));
   $('retryScanBtn').addEventListener('click',()=>{if(currentReceiptFile)runOcr(currentReceiptFile);});$('changeScanBtn').addEventListener('click',()=>openPicker(false));
