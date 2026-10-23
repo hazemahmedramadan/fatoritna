@@ -78,6 +78,14 @@
     <footer>اتعملت بحُب للّمات الحلوة <span>♥</span></footer>
   </main>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="camera-modal hidden" id="cameraModal" role="dialog" aria-modal="true" aria-labelledby="cameraTitle">
+    <button class="camera-backdrop" type="button" data-close-camera aria-label="إغلاق الكاميرا"></button>
+    <section class="camera-dialog">
+      <header class="camera-header"><div><h2 id="cameraTitle">تصوير الفاتورة</h2><p>خلّي الفاتورة واضحة وفي منتصف الصورة</p></div><button class="camera-close" type="button" data-close-camera aria-label="إغلاق">×</button></header>
+      <div class="camera-stage"><video id="cameraVideo" autoplay playsinline muted></video><div class="camera-status" id="cameraStatus">بنفتح الكاميرا…</div><canvas id="cameraCanvas" hidden></canvas></div>
+      <div class="camera-actions"><button class="btn btn-quiet" type="button" data-close-camera>إلغاء</button><button class="btn btn-primary" id="capturePhotoBtn" type="button" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="5"/></svg> التقط الصورة</button></div>
+    </section>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
   let nextId = 1, nextPersonId = 1;
   let people = [];
   let items = [];
-  let mode = 'equal', imageUrl = null, toastTimer, currentReceiptFile = null;
+  let mode = 'equal', imageUrl = null, toastTimer, currentReceiptFile = null, cameraStream = null, cameraRequestId = 0;
   const savedTheme=localStorage.getItem('fawartna-theme');
   if(savedTheme==='dark')document.documentElement.dataset.theme='dark';
 
@@ -112,6 +112,43 @@
     $('equalMode').setAttribute('aria-selected',mode==='equal');$('itemsMode').setAttribute('aria-selected',mode==='items');render();
   }
   function openPicker(camera=false){const input=$('fileInput');input.value='';if(camera)input.setAttribute('capture','environment');else input.removeAttribute('capture');input.click();}
+  function closeCamera(restoreFocus=true){
+    cameraRequestId++;
+    if(cameraStream){cameraStream.getTracks().forEach(track=>track.stop());cameraStream=null;}
+    const video=$('cameraVideo');if(video){video.pause();video.srcObject=null;}
+    $('cameraModal').classList.add('hidden');$('capturePhotoBtn').disabled=true;
+    if(restoreFocus)$('cameraBtn').focus();
+  }
+  async function openCamera(){
+    if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
+      showToast('التصوير المباشر يحتاج فتح الموقع عبر HTTPS؛ هنفتح الكاميرا بالطريقة المعتادة.');
+      openPicker(true);return;
+    }
+    const modal=$('cameraModal'),video=$('cameraVideo'),status=$('cameraStatus'),capture=$('capturePhotoBtn'),requestId=++cameraRequestId;
+    modal.classList.remove('hidden');video.classList.add('hidden');status.textContent='بنفتح الكاميرا…';status.classList.remove('hidden');capture.disabled=true;
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'}}});
+      if(requestId!==cameraRequestId){stream.getTracks().forEach(track=>track.stop());return;}
+      cameraStream=stream;
+      video.srcObject=cameraStream;await video.play();video.classList.remove('hidden');status.classList.add('hidden');capture.disabled=false;capture.focus();
+    }catch(error){
+      if(requestId!==cameraRequestId)return;
+      closeCamera();
+      const message=error?.name==='NotAllowedError'?'اسمح للمتصفح باستخدام الكاميرا، أو اختار صورة من جهازك.':'مش قادرين نفتح الكاميرا على الجهاز ده؛ تقدر تختار صورة من جهازك.';
+      showToast(message);
+    }
+  }
+  function captureCameraPhoto(){
+    const video=$('cameraVideo'),canvas=$('cameraCanvas'),button=$('capturePhotoBtn');
+    if(!cameraStream||!video.videoWidth||button.disabled)return;
+    button.disabled=true;canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+    canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+    canvas.toBlob(blob=>{
+      if(!blob){button.disabled=false;return showToast('حصلت مشكلة في حفظ الصورة؛ جرّب تاني.');}
+      const file=new File([blob],`فاتورة-${Date.now()}.jpg`,{type:'image/jpeg',lastModified:Date.now()});
+      closeCamera();acceptFile(file);
+    },'image/jpeg',0.92);
+  }
   function reset() {
     people=[];items=[];nextPersonId=1;nextId=1;
     $('deliveryInput').value='0';$('taxInput').value='0';setMode('equal');$('fileInput').value='';currentReceiptFile=null;if(imageUrl)URL.revokeObjectURL(imageUrl);imageUrl=null;
@@ -332,7 +369,8 @@
   $('assignmentsList').addEventListener('change',e=>{if(!e.target.matches('input[data-qty-item]'))return;const item=items.find(i=>i.id===Number(e.target.dataset.qtyItem));if(!item)return;item.orders ||= {};const personId=Number(e.target.dataset.person),current=orderedQty(item,personId),otherTotal=itemOrderedQty(item)-current,requested=Math.max(0,Math.floor(Number(e.target.value)||0)),allowed=Math.max(0,Math.floor(item.qty)-otherTotal);item.orders[personId]=Math.min(requested,allowed);if(requested>allowed)showToast(`المتاح من الصنف ده ${allowed.toLocaleString('ar-EG')} قطعة.`);render();});
   $('equalMode').addEventListener('click',()=>setMode('equal'));$('itemsMode').addEventListener('click',()=>setMode('items'));$('tipSwitch').addEventListener('click',()=>{setMode('items');$('splitHeading').scrollIntoView({behavior:'smooth',block:'center'});});
   $('deliveryInput').addEventListener('input',renderSummary);$('taxInput').addEventListener('input',renderSummary);
-  $('fileInput').addEventListener('change',e=>acceptFile(e.target.files[0]));$('chooseBtn').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('cameraBtn').addEventListener('click',e=>{e.stopPropagation();openPicker(true)});$('changeImage').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('uploadZone').addEventListener('click',e=>{if(e.target.closest('button'))return;openPicker(false)});$('uploadZone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPicker(false);}});
+  $('fileInput').addEventListener('change',e=>acceptFile(e.target.files[0]));$('chooseBtn').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('cameraBtn').addEventListener('click',e=>{e.stopPropagation();openCamera()});$('changeImage').addEventListener('click',e=>{e.stopPropagation();openPicker(false)});$('uploadZone').addEventListener('click',e=>{if(e.target.closest('button'))return;openPicker(false)});$('uploadZone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPicker(false);}});
+  $('capturePhotoBtn').addEventListener('click',captureCameraPhoto);$('cameraModal').addEventListener('click',e=>{if(e.target.closest('[data-close-camera]'))closeCamera();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('cameraModal').classList.contains('hidden'))closeCamera();});window.addEventListener('pagehide',()=>closeCamera(false));
   $('retryScanBtn').addEventListener('click',()=>{if(currentReceiptFile)runOcr(currentReceiptFile);});$('changeScanBtn').addEventListener('click',()=>openPicker(false));
   ['dragenter','dragover'].forEach(type=>$('uploadZone').addEventListener(type,e=>{e.preventDefault();$('uploadZone').classList.add('drag');}));['dragleave','drop'].forEach(type=>$('uploadZone').addEventListener(type,e=>{e.preventDefault();$('uploadZone').classList.remove('drag');}));$('uploadZone').addEventListener('drop',e=>acceptFile(e.dataTransfer.files[0]));
   $('resetBtn').addEventListener('click',reset);$('newBillBtn').addEventListener('click',reset);
